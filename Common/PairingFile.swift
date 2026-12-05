@@ -23,14 +23,15 @@ public struct RPPairingFile: PairingFile {
     public let identifier: String
     public let publicKey: Data?
     public let privateKey: Data?
+    
+    fileprivate static let requiredKeys: Set<String> = [
+        "private_key",
+        "public_key",
+        "identifier"
+    ]
 
     fileprivate static func missingKeys(in plist: [String: any Sendable]) -> [String] {
-        let requiredKeys = [
-            "private_key",
-            "public_key",
-            "identifier"
-        ]
-        return requiredKeys.filter { plist[$0] == nil }
+        return Self.requiredKeys.filter { plist[$0] == nil }
     }
 
     public init(content: String, plist: [String: any Sendable], data: Data) throws {
@@ -59,21 +60,22 @@ public struct LockdownPairingFile: PairingFile {
     public let hostCertificate: Data?
     public let rootCertificate: Data?
     public let deviceCertificate: Data?
+    
+    fileprivate static let requiredKeys: Set<String> = [
+        "WiFiMACAddress",
+        "SystemBUID",
+        "RootPrivateKey",
+        "HostPrivateKey",
+        "HostID",
+        "RootCertificate",
+        "UDID",
+        "EscrowBag",
+        "HostCertificate",
+        "DeviceCertificate"
+    ]
 
     fileprivate static func missingKeys(in plist: [String: any Sendable]) -> [String] {
-        let requiredKeys = [
-            "WiFiMACAddress",
-            "SystemBUID",
-            "RootPrivateKey",
-            "HostPrivateKey",
-            "HostID",
-            "RootCertificate",
-            "UDID",
-            "EscrowBag",
-            "HostCertificate",
-            "DeviceCertificate"
-        ]
-        return requiredKeys.filter { plist[$0] == nil }
+        return Self.requiredKeys.filter { plist[$0] == nil }
     }
 
     public init(content: String, plist: [String: any Sendable], data: Data) throws {
@@ -153,11 +155,30 @@ public enum PairingFileParser {
         }
         let plist = ConcurrencyUtils.toSendableDictionary(rawPlist)
         let mode = try validatePairingFile(from: plist, preferred: preferred)
+        let allowedKeys = switch mode {
+        case .rppairing:
+            RPPairingFile.requiredKeys
+        case .lockdown:
+            LockdownPairingFile.requiredKeys
+        case .unknown:
+            throw PairingError.invalidPlist("Unknown pairing file format")
+        }
+        
+        let filteredPlist = plist.filter { allowedKeys.contains($0.key) }
+        let filteredData = try PropertyListSerialization.data(
+            fromPropertyList: filteredPlist,
+            format: .xml,
+            options: 0
+        )
+        guard let filteredContent = String(data: filteredData, encoding: .utf8) else {
+            throw PairingError.unreadable("UTF-8 encoding failed")  
+        }
+        
         switch mode {
             case .rppairing:
-                return try RPPairingFile(content: content, plist: plist, data: data)
+                return try RPPairingFile(content: filteredContent, plist: filteredPlist, data: filteredData)
             case .lockdown:
-                return try LockdownPairingFile(content: content, plist: plist, data: data)
+                return try LockdownPairingFile(content: filteredContent, plist: filteredPlist, data: filteredData)
             case .unknown:
                 throw PairingError.invalidPlist("Unknown pairing file format")
         }
