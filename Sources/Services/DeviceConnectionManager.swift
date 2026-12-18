@@ -109,25 +109,30 @@ actor DeviceConnectionManager {
                 let lastOverrideIp = overridePeerIp
                 let lastIsDerivedPeerIpReachable = isDerivedPeerIpReachable
                 let lastIsOverridePeerIpReachable = isOverridePeerIpReachable
-                // set new states
-                interfacesCache = NetworkIfaceScanner.scan(quiet: quietScan)
-                
-                let (resolvedTunnel, candidatePeer, isDerivedReachable) = await resolveLocalVPNTunnel(from: interfacesCache)
-                vpnIface = resolvedTunnel
-                reportedPeerIp = resolvedTunnel?.linkLayerDestinationIP?.v4?.host
+                let interfaces = NetworkIfaceScanner.scan(quiet: quietScan)
+                let (resolvedTunnel, candidatePeer, isDerivedReachable) = await resolveLocalVPNTunnel(from: interfaces)
+                let rawOverrideIp = connectionConfigCache?.getOverrideTunnelPeerIp()
+                let override = (rawOverrideIp?.isEmpty ?? true) ? nil : rawOverrideIp
+                let overrideReachable = await tcpProbe(override)
+
+                interfacesCache = interfaces
                 derivedPeerIp = candidatePeer?.ip
                 derivedPeerSubnetMask = candidatePeer?.mask
                 isDerivedPeerIpReachable = isDerivedReachable
+                overridePeerIp = override
+                isOverridePeerIpReachable = overrideReachable
+                vpnIface = Self.selectTunnel(
+                    discovered: resolvedTunnel,
+                    reachableOverride: overrideReachable ? override : nil,
+                    interfaces: interfaces
+                )
+                reportedPeerIp = vpnIface?.linkLayerDestinationIP?.v4?.host
 
-                let rawOverrideIp = connectionConfigCache?.getOverrideTunnelPeerIp()
-                overridePeerIp = (rawOverrideIp?.isEmpty ?? true) ? nil : rawOverrideIp
-                isOverridePeerIpReachable = await tcpProbe(overridePeerIp)
-            
                 let isOverrideIpUnchanged = lastOverrideIp == overridePeerIp
                 let isDerivedIpUnchanged = lastDerivedPeer == derivedPeerIp && lastDerivedPeerMask == derivedPeerSubnetMask
                 let isReportedIpUnchanged = lastReportedPeer == reportedPeerIp
                 if lastConnectionMode == connectionMode &&
-                    lastInterfacesCache == interfacesCache &&
+                    lastInterfacesCache == interfacesCache && lastVpnIface == vpnIface &&
                     isOverrideIpUnchanged && isDerivedIpUnchanged && isReportedIpUnchanged &&
                     lastIsDerivedPeerIpReachable == isDerivedPeerIpReachable &&
                     lastIsOverridePeerIpReachable == isOverridePeerIpReachable
@@ -201,6 +206,14 @@ actor DeviceConnectionManager {
         let tunnel: TunnelNetInfo
         let ip: String
         let mask: String?
+    }
+
+    // A configured peer can become reachable between discovery and its own probe.
+    // Attribute it only to an unambiguous candidate on an eligible tunnel.
+    static func selectTunnel(discovered: TunnelNetInfo?, reachableOverride: String?, interfaces: Set<NetInfo>) -> TunnelNetInfo? {
+        guard let reachableOverride else { return discovered }
+        let matches = resolveCandidatePeers(from: interfaces).filter { $0.ip == reachableOverride }
+        return matches.count == 1 ? matches[0].tunnel : discovered
     }
 
     static func resolveCandidateTunnels(from interfaces: Set<NetInfo>) -> [TunnelNetInfo] {
