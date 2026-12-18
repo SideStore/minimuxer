@@ -191,12 +191,12 @@ internal struct RouteEntry: Hashable, Sendable {
 internal final class RouteSnapshot: Sendable {
     let entries: [RouteEntry]
 
-    private init() {
-        self.entries = Self.dumpRoutes()
+    init(entries: [RouteEntry]) {
+        self.entries = entries
     }
 
     static func captureRoutes() -> RouteSnapshot {
-        return RouteSnapshot()
+        return RouteSnapshot(entries: dumpRoutes())
     }
 
     func routes(for interfaceIndex: UInt16) -> [RouteEntry] {
